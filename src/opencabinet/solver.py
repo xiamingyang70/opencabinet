@@ -2248,6 +2248,7 @@ def solve(spec):
                 "edge_count": 0,
                 "invariants": [],
                 "not_run": True,
+                "shelf_deflection": {"limit_mm": 2.0, "load_kg": None, "issues": []},
                 "layout_feasibility": {
                     "status": layout["status"],
                     "passed": False,
@@ -2735,6 +2736,40 @@ def self_check(spec, assembly, graph, layout=None, warnings=None):
                     }
                 )
 
+    # I7_shelf_deflection — 简支梁均布载荷挠度 δ=5wL⁴/(384·E·I)
+    # 借鉴 cabineteer evaluation.py；E 值按中国常用板材（MPa，顺纹）
+    E_TABLE = {"particleboard": 2800, "mdf": 3500, "plywood": 9000, "solid_wood": 11000}
+    material = str(spec.get("material", "particleboard")).lower()
+    if material not in E_TABLE:
+        material = "plywood" if ("ply" in material or "多层" in material) else "particleboard"
+    E = E_TABLE[material]
+    shelf_issues = []
+    MAX_SHELF_DEFLECTION_MM = 2.0
+    load_kg = float(spec.get("shelf_load_kg", 15.0))
+    for node in nodes:
+        if node.get("role") not in ("open_shelf", "fold_shelf", "shelf"):
+            continue
+        bbox = node["bbox"]
+        span = float(bbox["w"])
+        depth = float(bbox["d"])
+        thickness = float(bbox["h"])
+        if span <= 0 or thickness <= 0 or depth <= 0:
+            continue
+        inertia = depth * thickness ** 3 / 12.0
+        w = load_kg * 9.81 / span
+        deflection = (5.0 * w * span ** 4) / (384.0 * E * inertia)
+        if deflection > MAX_SHELF_DEFLECTION_MM:
+            shelf_issues.append(
+                {
+                    "uid": node["uid"],
+                    "span_mm": round(span, 1),
+                    "deflection_mm": round(deflection, 2),
+                    "limit_mm": MAX_SHELF_DEFLECTION_MM,
+                    "material": material,
+                    "E_mpa": E,
+                }
+            )
+
     invariants = [
         {
             "name": "I1_unique_ids",
@@ -2790,6 +2825,11 @@ def self_check(spec, assembly, graph, layout=None, warnings=None):
         "undeclared_aabb_overlap_count": len(undeclared),
         "role_counts": dict(sorted(role_counts.items())),
         "invariants": invariants,
+        "shelf_deflection": {
+            "limit_mm": MAX_SHELF_DEFLECTION_MM,
+            "load_kg": load_kg,
+            "issues": shelf_issues,
+        },
         "layout_feasibility": layout_feasibility,
         "facade_partition_alignment": alignment_result,
     }
